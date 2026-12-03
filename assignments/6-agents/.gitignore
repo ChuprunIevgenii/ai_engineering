@@ -1,0 +1,8 @@
+.chat/
+results/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.files/
+.chainlit/translations/

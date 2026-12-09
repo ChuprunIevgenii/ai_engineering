@@ -36,12 +36,20 @@ class Turn:
     def chars(self) -> int:
         return len(self.user) + len(self.answer)
 
+@dataclass(frozen=True)
+class PendingDefinition:
+    """A corrected definition offered to save for the team, waiting for the user's yes or no."""
+
+    proposal_id: str
+    metric: str
+    definition: str
 
 @dataclass
 class SessionHistory:
     notes: list[str] = field(default_factory=list)  # instructions for the whole session, pinned in the prompt
     summary: str = ""  # what happened before the window
     turns: list[Turn] = field(default_factory=list)  # the window: recent turns word for word
+    pending: PendingDefinition | None = None  # a proposal waiting for the user's yes or no
 
     def messages(self) -> list[BaseMessage]:
         """The window as chat messages, oldest first."""

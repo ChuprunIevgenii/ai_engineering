@@ -10,6 +10,7 @@ Anything goes from here: tools, middleware, stores, your own classes and modules
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 from langchain.agents import create_agent
@@ -18,15 +19,21 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from analyst import config
 from analyst.answer import pick_sql
-from analyst.classifier import SESSION_INSTRUCTION, classify
-from analyst.contract import Reply
-from analyst.history import SessionHistory
+from analyst.classifier import CONFIRM, CORRECTION, PERSONAL_RULE, REJECT, SESSION_INSTRUCTION, classify
+from analyst.contract import Proposal, Reply
+from analyst.history import PendingDefinition, SessionHistory
+from analyst.memory import TEAM, USER, MemoryStore
 from analyst.model import get_model
 from analyst.sql_tool import QueryLog, make_sql_tool
 
 # Inside one turn: once the request (approximate tokens, about 4 characters each) passes this, older tool
 # results of the turn are replaced by a placeholder and only the latest one stays.
 IN_TURN_TRIGGER = 3000
+
+CORRECTION_NOTE = """# This turn
+
+The user's latest message corrects how a metric is counted. Compute the answer again with the definition from \
+that message: for this answer it replaces any stored definition of that metric."""
 
 SYSTEM_PROMPT = """You are a data analyst for the DataPulse product team. You answer business questions about the \
 product database (SQLite) by querying it with the `run_sql` tool.
@@ -52,6 +59,7 @@ class Analyst:
         self.workdir = Path(workdir)
         self.queries = QueryLog()  # successful queries of the current turn
         self.sessions: dict[str, SessionHistory] = {}  # the history of each session, by "user:session"
+        self.memory = MemoryStore(self.workdir)
         self.agent = create_agent(
             get_model("agent"),
             tools=[make_sql_tool(self.workdir, self.queries)],
@@ -62,19 +70,51 @@ class Analyst:
 
     def respond(self, user_id: str, team_id: str, session_id: str, message: str) -> Reply:
         history = self.sessions.setdefault(f"{user_id}:{session_id}", SessionHistory())
-        if classify(self.classifier, message) == SESSION_INSTRUCTION:
+        kind = classify(self.classifier, message, self.memory.metrics(team_id, user_id))
+
+        # Memory: code decides, from the user's own message, what is saved. The model has no say in it.
+        if kind.label == CONFIRM and history.pending:
+            pending, history.pending = history.pending, None
+            self.memory.save(TEAM, team_id, pending.metric, pending.definition, saved_by=user_id)
+            return self._say(history, message, f"Зберіг для команди {team_id}: {pending.definition}.")
+        if kind.label == REJECT and history.pending:
+            history.pending = None
+            return self._say(history, message, "Добре, не зберігаю це визначення для команди.")
+        if kind.label == PERSONAL_RULE:
+            self.memory.save(USER, user_id, kind.metric, kind.definition, saved_by=user_id)
+            return self._say(
+                history, message, f"Запам'ятав для вас особисто: {kind.definition}. Командне визначення не змінюю."
+            )
+
+        if kind.label == SESSION_INSTRUCTION:
             history.notes.append(message)
+
+        proposals = []
+        turn_note = ""
+        
+        if kind.label == CORRECTION:
+            turn_note = CORRECTION_NOTE
+            history.pending = PendingDefinition(uuid.uuid4().hex[:8], kind.metric, kind.definition)
+            proposals = [Proposal(history.pending.proposal_id, f"Зберегти для команди {team_id}: {kind.definition}")]
+
         self.queries.clear()
-        messages = [SystemMessage(build_system_prompt(history)), *history.messages(), HumanMessage(message)]
+        prompt = build_system_prompt(history, self.memory.prompt_section(team_id, user_id), turn_note)
+        messages = [SystemMessage(prompt), *history.messages(), HumanMessage(message)]
         state = self.agent.invoke({"messages": messages})
         answer = state["messages"][-1].text
         history.add(message, answer, self.summarizer)
-        return Reply(answer=answer, sql=pick_sql(answer, self.queries.entries), proposals=[])
+        return Reply(answer=answer, sql=pick_sql(answer, self.queries.entries), proposals=proposals)
 
+    def _say(self, history: SessionHistory, message: str, text: str) -> Reply:
+        """A reply written by code, with no agent call: memory confirmations."""
+        history.add(message, text, self.summarizer)
+        return Reply(answer=text)
 
-def build_system_prompt(history: SessionHistory | None = None) -> str:
+def build_system_prompt(history: SessionHistory | None = None, definitions: str = "", turn_note: str = "") -> str:
     schema = config.SCHEMA_NOTES.read_text(encoding="utf-8")
     parts = [SYSTEM_PROMPT, f"# Database schema\n\n{schema}"]
+    if definitions:
+        parts.append(definitions)
     if history and history.notes:
         rules = "\n".join(f"- {note}" for note in history.notes)
         parts.append(
@@ -83,6 +123,8 @@ def build_system_prompt(history: SessionHistory | None = None) -> str:
         )
     if history and history.summary:
         parts.append(f"# Earlier in this session (summary)\n\n{history.summary}")
+    if turn_note:
+        parts.append(turn_note)
     return "\n\n".join(parts)
 
 

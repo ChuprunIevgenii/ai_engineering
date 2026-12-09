@@ -43,7 +43,19 @@ def numbers_in(text: str) -> set[float]:
     return found
 
 def _numeric(row: tuple) -> list[float]:
-    return [float(v) for v in row if isinstance(v, int | float) and not isinstance(v, bool)]
+    """The numbers in a result row. A number formatted as text (`printf('%.2f', ...)`) counts too, as in the eval."""
+    out: list[float] = []
+    for v in row:
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, int | float):
+            out.append(float(v))
+        elif isinstance(v, str):
+            try:
+                out.append(float(v.strip()))
+            except ValueError:
+                continue
+    return out
 
 
 def _stated(value: float, numbers: set[float], *, loose: bool) -> bool:

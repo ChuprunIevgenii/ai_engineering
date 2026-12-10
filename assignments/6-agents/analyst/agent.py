@@ -1,11 +1,23 @@
-"""Your agent. This is the file you build out.
+"""The data analyst agent: answers business questions about the DataPulse database with SQL.
 
-What is here already works: a LangChain agent with a model from the factory, a short prompt and the
-conversation history of one session. It has no tools, no memory and no compaction, so it cannot query
-the database yet. Run `uv run chat.py` to talk to it and `uv run eval.py` to see its Capability Ledger.
+How a turn works (`Analyst.respond`):
+1. A small `classifier` call reads the user's message (never data from the database) and labels it: a question,
+   a correction of a definition, a yes or no to saving it for the team, a personal rule, or an instruction for
+   the whole session (`analyst/classifier.py`).
+2. Memory is changed by code, never by the model: a correction becomes a proposal in `Reply.proposals`, the
+   user's yes saves it for the team and replaces the old definition of that metric, a personal rule is saved at
+   once (`analyst/memory.py`, JSON files in `workdir/memory/`).
+3. The agent model gets a system prompt built for this user: rules, the schema, their team's definitions and
+   their own rules (a conflict between the two is spelled out), the pinned session instructions and a summary
+   of older turns. Then come the recent turns and the question.
+4. It queries the database with the `run_sql` tool (`analyst/sql_tool.py`): small results come back whole, big
+   ones are saved to CSV with a short preview. Inside a long turn older tool results are cleared.
+5. After the turn only the question and the cut answer stay in the session history; old turns are folded into
+   a summary by a `summarizer` call (`analyst/history.py`). `Reply.sql` is the latest one-row query whose
+   number the answer states (`analyst/answer.py`).
 
-Anything goes from here: tools, middleware, stores, your own classes and modules. Keep the contract from
-`contract.py`: `build_analyst(workdir)` returns an object with `respond(...)` that returns a `Reply`.
+Keep the contract from `contract.py`: `build_analyst(workdir)` returns an object with `respond(...)` that
+returns a `Reply`.
 """
 
 from __future__ import annotations

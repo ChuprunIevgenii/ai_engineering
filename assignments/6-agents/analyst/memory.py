@@ -68,9 +68,10 @@ class MemoryStore:
                 lines.append(
                     f"- {metric}: this user's PERSONAL rule: {p['definition']}. The definition of team {team_id} "
                     f"is different: {t['definition']}. Compute only with the personal rule and give only that "
-                    "number: do not compute or state a number for the team definition. Begin the answer by saying "
-                    "that you used the user's personal rule, which deviates from the team definition, and state "
-                    "both definitions: the personal rule and the team definition."
+                    "number: do not compute or state a number for the team definition. Begin the answer by telling "
+                    "the user that you used their own personal rule, which deviates from the team definition "
+                    "(address them directly, in their language), and state both definitions: their personal rule "
+                    "and the team definition."
                 )
             elif p:
                 lines.append(f"- {metric} (this user's personal rule): {p['definition']}")
